@@ -5,13 +5,20 @@ import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.javacs.kt.CompiledFile
 import org.javacs.kt.codeaction.quickfix.ImplementAbstractMembersQuickFix
 import org.javacs.kt.codeaction.quickfix.AddMissingImportsQuickFix
+import org.javacs.kt.codeaction.quickfix.AddOverrideModifierQuickFix
+import org.javacs.kt.codeaction.quickfix.AddSuppressQuickFix
+import org.javacs.kt.codeaction.quickfix.RemoveUnusedVariableQuickFix
 import org.javacs.kt.command.JAVA_TO_KOTLIN_COMMAND
 import org.javacs.kt.util.toPath
 import org.javacs.kt.index.SymbolIndex
 
 val QUICK_FIXES = listOf(
     ImplementAbstractMembersQuickFix(),
-    AddMissingImportsQuickFix()
+    AddMissingImportsQuickFix(),
+    // [TULIS] quick fix tambahan (lihat quickfix/TulisQuickFixes.kt). Urutan = urutan di daftar aksi.
+    RemoveUnusedVariableQuickFix(),
+    AddOverrideModifierQuickFix(),
+    AddSuppressQuickFix()
 )
 
 fun codeActions(file: CompiledFile, index: SymbolIndex, range: Range, context: CodeActionContext): List<Either<Command, CodeAction>> {
