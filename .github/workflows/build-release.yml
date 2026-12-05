@@ -1,0 +1,61 @@
+name: Build release server zip for TULIS
+
+on:
+  workflow_dispatch:
+    inputs:
+      full:
+        description: 'Also upload the full distribution'
+        type: boolean
+        default: false
+
+# Dibutuhkan agar GITHUB_TOKEN boleh membuat/mengubah Release
+permissions:
+  contents: write
+
+jobs:
+  dist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build distribution
+        run: ./gradlew :server:distZip -PjavaVersion=21
+      - name: Extract core jars
+        run: |
+          mkdir -p unz core
+          unzip -q server/build/distributions/*.zip -d unz
+          find unz -path '*/lib/*' \( -name 'server*.jar' -o -name 'shared*.jar' \) -exec cp -v {} core/ \;
+          ls -la core
+          test -n "$(ls -A core)"
+
+      # ---- Artifact (seperti sebelumnya) ----
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kls-core
+          path: core/*.jar
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.full }}
+        with:
+          name: kotlin-language-server
+          path: server/build/distributions/*.zip
+
+      # ---- Release "tulis-latest": hanya zip lengkap (nama tetap). Jar update tetap lewat artifact kls-core. ----
+      - name: Publish full zip to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=tulis-latest
+          mkdir -p rel
+          cp server/build/distributions/*.zip rel/kls-full.zip
+          (cd rel && sha256sum kls-full.zip > SHA256SUMS.txt)
+          gh release delete "$TAG" --cleanup-tag --yes --repo "${{ github.repository }}" || true
+          gh release create "$TAG" rel/* \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "TULIS kls (build ${{ github.run_number }})" \
+            --notes "Commit ${{ github.sha }}. Unduh kls-full.zip lalu ekstrak." \
+            --prerelease
