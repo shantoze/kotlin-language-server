@@ -25,7 +25,8 @@ class ClassContentProvider(
 ) {
     /** Maps recently used (source-)KLS-URIs to their source contents (e.g. decompiled code) and the file extension. */
     private val cachedContents = object : LinkedHashMap<String, Pair<String, String>>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, String>>) = size > 5
+        // Tiap kelas disimpan di 2 kunci (URI .class dan URI hasil), jadi batas dinaikkan
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, String>>) = size > 20
     }
 
     /**
@@ -34,6 +35,7 @@ class ClassContentProvider(
      * contents.
      * If the file is inside a source archive, the source code is returned as is.
      */
+    @Synchronized
     fun contentOf(uri: KlsURI): Pair<KlsURI, String> {
         LOG.info("Resolving {} for contents", uri)
         val resolvedUri = sourceArchiveProvider.fetchSourceArchive(uri.archivePath)?.let(uri.withSource(true)::withArchivePath) ?: uri
@@ -47,6 +49,9 @@ class ClassContentProvider(
                     ?: throw KotlinLSException("Could not find $uri")
             }.also { cachedContents[key] = it }
         val sourceUri = resolvedUri.withFileExtension(extension)
+        // GoToDefinition mengembalikan sourceUri (.java/.kt); permintaan jarClassContents berikutnya
+        // memakai URI itu. Tanpa kunci ini cache meleset dan kelas didekompilasi dua kali.
+        cachedContents[sourceUri.toString()] = Pair(contents, extension)
         return Pair(sourceUri, contents)
     }
 
