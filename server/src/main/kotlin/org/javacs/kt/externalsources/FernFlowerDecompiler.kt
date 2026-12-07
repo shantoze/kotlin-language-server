@@ -17,7 +17,9 @@ class FernFlowerDecompiler : Decompiler {
 
     private val decompilerOptions =
         arrayOf(
-            "-iec=1", // Include entire classpath for better context
+            // -iec=1 memindai SELURUH classpath kls tiap dekompilasi (menit di HP), jadi dimatikan.
+            // Efeknya: konteks tipe lebih sedikit, tapi satu kelas selesai dalam hitungan detik.
+            "-iec=0",
             "-jpr=1", // Include parameter names in method signatures
         )
 
