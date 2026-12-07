@@ -1,21 +1,30 @@
 package org.javacs.kt.externalsources
 
-import org.javacs.kt.util.partitionAroundLast
 import org.javacs.kt.util.TemporaryDirectory
 import org.javacs.kt.util.parseURI
-import java.net.URI
-import java.net.URL
-import java.net.JarURLConnection
+import org.javacs.kt.util.partitionAroundLast
 import java.io.BufferedReader
 import java.io.File
-import java.nio.file.Path
+import java.io.FileNotFoundException
+import java.net.JarURLConnection
+import java.net.URI
+import java.net.URL
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.zip.ZipFile
 
 fun URI.toKlsURI(): KlsURI? = when (scheme) {
     "kls" -> KlsURI(URI("kls:${schemeSpecificPart.replace(" ", "%20")}"))
     "file" -> KlsURI(URI("kls:$this"))
+    "jar", "jrt" -> {
+        val normalized = if (schemeSpecificPart.startsWith("file:")) {
+            schemeSpecificPart
+        } else {
+            "file:///${schemeSpecificPart.trimStart('/')}"
+        }
+        KlsURI(URI("kls:$normalized"))
+    }
     else -> null
 }
 
@@ -52,9 +61,8 @@ data class KlsURI(val fileUri: URI, val query: Map<QueryParam, String>) {
         get() = fileUri.toString().substringAfterLast("/")
     val fileExtension: String?
         get() = fileName
-            .split(".")
-            .takeIf { it.size > 1 }
-            ?.lastOrNull()
+            .substringAfterLast('.', "")
+            .takeIf { it.isNotEmpty() && '.' in fileName }
 
     private val archiveType: ArchiveType
         get() = when {
@@ -82,11 +90,12 @@ data class KlsURI(val fileUri: URI, val query: Map<QueryParam, String>) {
 
     // If the newArchivePath doesn't have the kls scheme, it is added in the returned KlsURI.
     fun withArchivePath(newArchivePath: Path): KlsURI? =
-        URI(newArchivePath.toUri().toString() + (innerPath.let { "!$it" } )).toKlsURI()?.let { KlsURI(it.fileUri, query) }
+        URI(newArchivePath.toUri().toString() + (innerPath.let { "!$it" })).toKlsURI()?.let { KlsURI(it.fileUri, query) }
 
     fun withFileExtension(newExtension: String): KlsURI {
-        val (parentUri, fileName) = fileUri.toString().partitionAroundLast("/")
-        val newUri = URI("$parentUri${fileName.split(".").first()}.$newExtension")
+        val (parentUri, rawName) = fileUri.toString().partitionAroundLast("/")
+        val baseName = rawName.substringBeforeLast('.', rawName)
+        val newUri = URI("$parentUri$baseName.$newExtension")
         return KlsURI(newUri, query)
     }
 
@@ -115,15 +124,20 @@ data class KlsURI(val fileUri: URI, val query: Map<QueryParam, String>) {
 
     fun readContents(): String = when (archiveType) {
         ArchiveType.ZIP -> {
-            val zipFile = ZipFile(File("$archivePath"))
-            zipFile.getInputStream(zipFile.getEntry(innerPath.trimStart('/')))
-                .bufferedReader()
-                .use(BufferedReader::readText)
+            ZipFile(File("$archivePath")).use { zipFile ->
+                val entry = zipFile.getEntry(innerPath.trimStart('/'))
+                    ?: throw FileNotFoundException("Entry not found in ZIP: $innerPath")
+                zipFile.getInputStream(entry)
+                    .bufferedReader()
+                    .use(BufferedReader::readText)
+            }
         }
         ArchiveType.JAR, ArchiveType.JDK -> {
             withJarURLConnection {
+                val entry = it.jarEntry
+                    ?: throw FileNotFoundException("Entry not found in JAR: $fileUri")
                 it.jarFile
-                    .getInputStream(it.jarEntry)
+                    .getInputStream(entry)
                     .bufferedReader()
                     .use(BufferedReader::readText)
             }
@@ -131,11 +145,16 @@ data class KlsURI(val fileUri: URI, val query: Map<QueryParam, String>) {
     }
 
     fun extractToTemporaryFile(dir: TemporaryDirectory): Path = withJarURLConnection {
-        val name = it.jarEntry.name.substringAfterLast("/").split(".")
-        val tmpFile = dir.createTempFile(name[0], ".${name[1]}")
+        val entry = it.jarEntry
+            ?: throw FileNotFoundException("Entry not found in JAR: $fileUri")
+        val rawName = entry.name.substringAfterLast("/")
+        val dotIdx = rawName.lastIndexOf('.')
+        val baseName = if (dotIdx > 0) rawName.substring(0, dotIdx) else rawName
+        val extSuffix = if (dotIdx > 0) rawName.substring(dotIdx) else ".class"
+        val tmpFile = dir.createTempFile(baseName, extSuffix)
 
         it.jarFile
-            .getInputStream(it.jarEntry)
+            .getInputStream(entry)
             .use { input -> Files.newOutputStream(tmpFile).use { input.copyTo(it) } }
 
         tmpFile
