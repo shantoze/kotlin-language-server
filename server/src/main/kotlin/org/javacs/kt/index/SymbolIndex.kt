@@ -107,7 +107,7 @@ class SymbolIndex(
                     // Remove everything first.
                     Symbols.deleteAll()
                     // Add new ones.
-                    addDeclarations(allDescriptors(module, exclusions))
+                    addDeclarations(allDescriptors(module, exclusions, progress))
 
                     val finished = System.currentTimeMillis()
                     val count = Symbols.slice(Symbols.fqName.count()).selectAll().first()[Symbols.fqName.count()]
@@ -197,9 +197,28 @@ class SymbolIndex(
             ) }
     }
 
-    private fun allDescriptors(module: ModuleDescriptor, exclusions: Sequence<DeclarationDescriptor>): Sequence<DeclarationDescriptor> = allPackages(module)
-        .map(module::getPackage)
-        .flatMap {
+    private fun allDescriptors(
+        module: ModuleDescriptor,
+        exclusions: Sequence<DeclarationDescriptor>,
+        progress: Progress? = null
+    ): Sequence<DeclarationDescriptor> {
+        // Daftar paket dikumpulkan dulu (hanya nama, cepat) agar persentase bisa dihitung.
+        // Persen berdasarkan jumlah paket, jadi kemajuannya tidak selalu merata.
+        val packages = allPackages(module).toList()
+        val total = packages.size
+        var done = 0
+        var lastPercent = -1
+        return packages.asSequence()
+            .map {
+                done++
+                val percent = if (total > 0) (done * 100 / total).coerceIn(1, 99) else 99
+                if (progress != null && percent != lastPercent) {
+                    lastPercent = percent
+                    progress.update("$done/$total packages", percent)
+                }
+                module.getPackage(it)
+            }
+            .flatMap {
             try {
                 it.memberScope.getContributedDescriptors(
                     DescriptorKindFilter.ALL
@@ -209,6 +228,7 @@ class SymbolIndex(
                 emptyList()
             }
         }
+    }
 
     private fun allPackages(module: ModuleDescriptor, pkgName: FqName = FqName.ROOT): Sequence<FqName> = module
         .getSubPackagesOf(pkgName) { it.toString() != "META-INF" }
